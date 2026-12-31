@@ -135,6 +135,7 @@ void base_step(unsigned long tasktime)
    static boolean IR_EdgeSensorsOk = false;
    static unsigned long BaseStateTimer = 0;
    static float xPosStartAvoidRoutine = 0.0;
+   static float yPosStartAvoidRoutine = 0.0;
 
    //Stop if the command source goes quiet. Edge avoidance sets its own speeds below, so it still runs.
    if ( CmdVelTimedOut( millis(), g_LastCmdVelMs ) )
@@ -196,6 +197,7 @@ void base_step(unsigned long tasktime)
                state = AVOID_EDGE_BACK_UP;
                BaseStateTimer = 0;
                xPosStartAvoidRoutine = g_xPos_m;
+               yPosStartAvoidRoutine = g_yPos_m;
                break;
             }
             else if( g_RearEdgeDetect )
@@ -203,6 +205,7 @@ void base_step(unsigned long tasktime)
                state = AVOID_EDGE_MOVE_FORWARD;
                BaseStateTimer = 0;
                xPosStartAvoidRoutine = g_xPos_m;
+               yPosStartAvoidRoutine = g_yPos_m;
                break;
             }
             else
@@ -223,7 +226,7 @@ void base_step(unsigned long tasktime)
          g_LinearVelocityChecked = REVERSE_DANGER_SPEED_MS;
          g_AngularVelocityChecked = 0.0;
 
-         if( abs(g_xPos_m - xPosStartAvoidRoutine) >= DANGER_CLEAR_DIST_M )
+         if( DistanceM(g_xPos_m - xPosStartAvoidRoutine, g_yPos_m - yPosStartAvoidRoutine) >= DANGER_CLEAR_DIST_M )
          {
             g_LinearVelocityChecked = 0.0;
             g_AngularVelocityChecked = 0.0;
@@ -251,7 +254,7 @@ void base_step(unsigned long tasktime)
          g_LinearVelocityChecked = FORWARD_DANGER_SPEED_MS;
          g_AngularVelocityChecked = 0.0;
 
-         if( abs(g_xPos_m - xPosStartAvoidRoutine) >= DANGER_CLEAR_DIST_M )
+         if( DistanceM(g_xPos_m - xPosStartAvoidRoutine, g_yPos_m - yPosStartAvoidRoutine) >= DANGER_CLEAR_DIST_M )
          {
             g_LinearVelocityChecked = 0.0;
             g_AngularVelocityChecked = 0.0;

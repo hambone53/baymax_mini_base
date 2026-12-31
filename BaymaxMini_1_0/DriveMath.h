@@ -4,6 +4,7 @@
 //Drive control math with no Arduino dependencies, so tests/drive_math_test.cpp can run it on a PC.
 
 #include <stdint.h>
+#include <math.h>
 
 //Stop if no cmd_vel message arrives for this long. The sender must repeat its command faster than this.
 #define CMD_VEL_TIMEOUT_MS          500
@@ -33,6 +34,11 @@ inline float ClampFloat( float Value, float Limit )
 inline bool IsZeroCmd( float Cmd )
 {
   return (Cmd > -ZERO_CMD) && (Cmd < ZERO_CMD);
+}
+
+inline float DistanceM( float dX, float dY )
+{
+  return sqrt(dX * dX + dY * dY);
 }
 
 //Unsigned subtraction keeps this correct when millis() rolls over

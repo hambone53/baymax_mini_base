@@ -9,6 +9,11 @@
 *
 *********************************************************************************************/
 
+//Set to 1 to publish odom and tf for a ROS 1 host. Off by default because those messages are too big for this
+//link: about 800 bytes every 100 ms at 115200 baud, and the writes block the motor loop for most of that time.
+//botstatus carries the same position, heading and velocity in 49 bytes.
+#define PUBLISH_ODOM 0
+
 /********************************************************************************************
 * SetupROS()
 * Desc: Function to intialize ROS serial node and advertise all the topics.
@@ -19,9 +24,11 @@ void setupROSInterface()
   nh.getHardware()->setBaud(115200);
   nh.initNode();
   nh.advertise(botstatus);
-  nh.advertise(odomPub);
   nh.subscribe(vel_cmd_sub);
+#if PUBLISH_ODOM
+  nh.advertise(odomPub);
   broadcaster.init(nh);
+#endif
 }
 
 /********************************************************************************************
@@ -64,6 +71,7 @@ void Proc_ROS_Interface_250ms()
 *********************************************************************************************/
 void updateOdomNode()
 {
+#if PUBLISH_ODOM
    //g_xPos_m
    //g_yPos_m
    //g_theta_rad
@@ -110,5 +118,6 @@ void updateOdomNode()
    odomPub.publish( &odom_msg );
 
    nh.spinOnce();
+#endif
 
 }

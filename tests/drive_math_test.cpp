@@ -64,6 +64,10 @@ int main()
   CHECK(!CmdVelTimedOut(100, (unsigned long)-100));
   CHECK(CmdVelTimedOut(500, (unsigned long)-100));
 
+  //Distance counts travel in any direction, not only along x
+  CHECK(fabs(DistanceM(0, -0.25) - 0.25) < 0.001);
+  CHECK(fabs(DistanceM(0.3, 0.4) - 0.5) < 0.001);
+
   //The old code sent -120 for the first of these
   CHECK(CombineSaberCmd(80, 56) == 120);
   CHECK(CombineSaberCmd(-80, -56) == -120);

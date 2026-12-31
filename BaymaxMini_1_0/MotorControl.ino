@@ -58,9 +58,16 @@ void readEncoderTest()
 void calculateVelAndPos(unsigned long tasktime)
 {
 
+  //Use the measured time, because a late task has collected more counts than its nominal interval suggests.
+  //The scheduler runs missed tasks back to back, so skip those and let the counts build up for the next one.
+  static unsigned long LastUs = 0;
+  unsigned long NowUs = micros();
+  float f32_tasktime = (NowUs - LastUs) / 1000000.0;
+  if (f32_tasktime < tasktime / 2000.0) return;
+  LastUs = NowUs;
+
   float leftEncoderCnts = (float)leftFrontWheelEncoder.read();
   float rightEncoderCnts = (float)rightFrontWheelEncoder.read();
-  float f32_tasktime = (float)tasktime / 1000;
 
   (void) calcPosition(leftEncoderCnts, rightEncoderCnts);
 
