@@ -10,6 +10,7 @@
 
 //Includes
 #include "MotorControl.h"
+#include "DriveMath.h"
 
 //Define constant motor hardware parameters
 #define ENCODER_PPR                 400
@@ -23,10 +24,6 @@
 #define BASE_DRIVE_MAX              80.0
 #define BASE_DRIVE_MIN              -80.0
 #define BASE_DRIVE_TS_MS            40
-#define FEED_FWD_PERCENT            0.8
-#define SABER_CMD_DEAD_ZONE         8
-#define MAX_SABER_CMD               120
-#define MIN_LINEAR_VEL_MS           0.2
 
 /***********************************************************************************************
 *
@@ -134,111 +131,31 @@ void updateXYVelocityEstimate()
 void DriveControl_Step()
 {
 
-  int8_t RightMotorCmd = 0;
-  int8_t LeftMotorCmd = 0;
+  static float YawRateIntegral = 0;
 
   g_LeftSidePID.SetMode(AUTOMATIC);
   g_RightSidePID.SetMode(AUTOMATIC);
 
-  //Compute new setpoints
-  g_rightDriveVelocityCmd_ms = (g_LinearVelocityChecked + g_AngularVelocityChecked * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
-  g_leftDriveVelocityCmd_ms = (g_LinearVelocityChecked - g_AngularVelocityChecked * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
+  //Trim the commanded turn rate using the gyro
+  float YawRateCmd = YawRateControl( g_LinearVelocityChecked, g_AngularVelocityChecked, g_vTheta_rad_sec,
+                                     BASE_DRIVE_TS_MS / 1000.0, YawRateIntegral );
 
-  //Apply Deadzone check on velocity to make sure we move if commanded
-  g_rightDriveVelocityCmd_ms = DeadZoneVelocity(g_rightDriveVelocityCmd_ms);
-  g_leftDriveVelocityCmd_ms = DeadZoneVelocity(g_leftDriveVelocityCmd_ms);
+  //Compute new setpoints
+  g_rightDriveVelocityCmd_ms = (g_LinearVelocityChecked + YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
+  g_leftDriveVelocityCmd_ms = (g_LinearVelocityChecked - YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
 
   //Compute feedforward command
-  g_RightDriveFeedFwdCmd = FEED_FWD_PERCENT * (g_rightDriveVelocityCmd_ms * 100);
-  g_LeftDriveFeedFwdCmd = FEED_FWD_PERCENT * (g_leftDriveVelocityCmd_ms * 100);
+  g_RightDriveFeedFwdCmd = FeedForwardCmd( g_rightDriveVelocityCmd_ms );
+  g_LeftDriveFeedFwdCmd = FeedForwardCmd( g_leftDriveVelocityCmd_ms );
 
   g_LeftSidePID.Compute();
   g_RightSidePID.Compute();
 
-  //Handle the fact that the drives won't really move unless we have some deadzone we take care of.
-  RightMotorCmd = g_rightDriveSaberCmd + g_RightDriveFeedFwdCmd;
-  LeftMotorCmd = g_leftDriveSaberCmd + g_LeftDriveFeedFwdCmd;
-
-  //Limit Commands to saber controller
-  LeftMotorCmd = LimitSaberCmd( LeftMotorCmd );
-  RightMotorCmd = LimitSaberCmd( RightMotorCmd );
+  int8_t RightMotorCmd = CombineSaberCmd( g_rightDriveSaberCmd, g_RightDriveFeedFwdCmd );
+  int8_t LeftMotorCmd = CombineSaberCmd( g_leftDriveSaberCmd, g_LeftDriveFeedFwdCmd );
 
   //Output Final Commands to Saber motor controller
   ST.motor(1, RightMotorCmd);
   ST.motor(2, LeftMotorCmd);
-
-}
-
-/*********************************************************************************************
-*
-* LimitSaberCmd
-*
-* Desc: This func will saturate saber motor controller commands such that they don't cause it
-*       to go open loop.
-*
-**********************************************************************************************/
-int8_t LimitSaberCmd( int8_t Cmd )
-{
-
-  if (Cmd < -MAX_SABER_CMD)
-  {
-    Cmd = -MAX_SABER_CMD;
-  }
-  else if (Cmd > MAX_SABER_CMD)
-  {
-    Cmd = MAX_SABER_CMD;
-  }
-
-  return Cmd;
-
-}
-
-/*********************************************************************************************
-*
-* DeadZoneVelocity
-*
-* Desc: This func will apply a deadzone where commands that are non-zero but less than the min
-*        are set to the minimum speed the system is capable of.
-*
-**********************************************************************************************/
-double DeadZoneVelocity( double Cmd )
-{
-   double DeadZoneCheckedCmd = 0.0;
-
-   //1. Check Not Zero
-   if ((Cmd < -0.0001) || (Cmd > 0.0001))
-   {
-      //Negative Command
-      if ( Cmd < -0.0001 )
-      {
-         if ( Cmd > -MIN_LINEAR_VEL_MS )
-         {
-            DeadZoneCheckedCmd = -MIN_LINEAR_VEL_MS;
-         }
-         else
-         {
-            DeadZoneCheckedCmd = Cmd;
-         }
-      }
-      //Positive Cmd
-      else
-      {
-         if (Cmd < MIN_LINEAR_VEL_MS )
-         {
-            DeadZoneCheckedCmd = MIN_LINEAR_VEL_MS;
-         }
-         else
-         {
-            DeadZoneCheckedCmd = Cmd;
-         }
-      }
-   }
-   else
-   {
-      DeadZoneCheckedCmd = 0.0;
-   }
-
-
-  return DeadZoneCheckedCmd;
 
 }

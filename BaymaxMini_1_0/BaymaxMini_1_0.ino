@@ -90,6 +90,7 @@ double g_rightDriveVelocityCmd_ms = 0;
 double g_leftDriveVelocityCmd_ms = 0;
 double g_LinearVelocity = 0.0;
 double g_AngularVelocity = 0.0;
+unsigned long g_LastCmdVelMs = 0;
 double g_RightDriveFeedFwdCmd = 0.0;
 double g_LeftDriveFeedFwdCmd = 0.0;
 double g_LinearVelocityChecked = 0.0;
@@ -109,6 +110,7 @@ void cmd_vel_Callback(const geometry_msgs::Twist& cmd_msg)
 {
   g_LinearVelocity = cmd_msg.linear.x;
   g_AngularVelocity = cmd_msg.angular.z;
+  g_LastCmdVelMs = millis();
 }
 
 ros::Subscriber<geometry_msgs::Twist> vel_cmd_sub("cmd_vel", cmd_vel_Callback);

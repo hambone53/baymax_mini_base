@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "DriveMath.h"
 
 /*********************************************************************************************
 *
@@ -134,6 +135,13 @@ void base_step(unsigned long tasktime)
    static boolean IR_EdgeSensorsOk = false;
    static unsigned long BaseStateTimer = 0;
    static float xPosStartAvoidRoutine = 0.0;
+
+   //Stop if the command source goes quiet. Edge avoidance sets its own speeds below, so it still runs.
+   if ( CmdVelTimedOut( millis(), g_LastCmdVelMs ) )
+   {
+      g_LinearVelocity = 0.0;
+      g_AngularVelocity = 0.0;
+   }
 
    switch (state)
    {
