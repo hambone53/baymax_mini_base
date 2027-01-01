@@ -140,6 +140,25 @@ void DriveControl_Step()
 
   static float YawRateIntegral = 0;
 
+  //Commanded to stop: no power at all, and forget what the speed loops had built up. Otherwise a wheel nudged
+  //by hand, or the tail of the last stop, leaves a small command that never goes away and a wheel can creep.
+  if ( IsZeroCmd( g_LinearVelocityChecked ) && IsZeroCmd( g_AngularVelocityChecked ) )
+  {
+    YawRateIntegral = 0;
+    g_LeftSidePID.SetMode(MANUAL);
+    g_RightSidePID.SetMode(MANUAL);
+    g_leftDriveSaberCmd = 0;
+    g_rightDriveSaberCmd = 0;
+    g_leftDriveVelocityCmd_ms = 0;
+    g_rightDriveVelocityCmd_ms = 0;
+    g_LeftDriveFeedFwdCmd = 0;
+    g_RightDriveFeedFwdCmd = 0;
+    ST.motor(1, 0);
+    ST.motor(2, 0);
+    return;
+  }
+
+  //Switching back from manual starts the speed loops from zero
   g_LeftSidePID.SetMode(AUTOMATIC);
   g_RightSidePID.SetMode(AUTOMATIC);
 
