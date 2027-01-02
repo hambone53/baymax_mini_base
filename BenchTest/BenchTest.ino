@@ -1,11 +1,12 @@
 /* BenchTest - check motors, encoders, IR sensors and gyro from the Serial Monitor.
  *
  * Load this before the main firmware. It has no speed control, no edge avoidance and no ROS, so a motor
- * only turns when you ask it to. Keep the wheels off the ground.
+ * only turns when you ask it to. Keep the wheels off the ground, except for the turn test (t).
  *
  * Serial Monitor: 115200 baud. Commands:
  *   1  right side forward      2  right side backward
  *   3  left side forward       4  left side backward
+ *   t  turn test, on the floor: turns left in place while power steps up, and prints what moves
  *   s  show the sensors        +/-  change motor power
  *   anything else stops the motors
  *
@@ -22,6 +23,14 @@
 #define POWER_STEP  5
 #define MAX_POWER   60      //out of 127
 #define MIN_COUNTS  200     //fewer than this in a run means the encoder saw nothing useful
+
+//Turn test: hold each power for a moment, step up, and stop once the robot is clearly turning
+#define TURN_FIRST_POWER  30
+#define TURN_LAST_POWER   110
+#define TURN_POWER_STEP   10
+#define TURN_STEP_MS      700
+#define TURN_SAMPLE_MS    100
+#define TURN_ENOUGH_DPS   60
 
 SabertoothSimplified ST;
 Encoder rightEncoder(2, 4);
@@ -78,6 +87,48 @@ void finishRun()
   runMotor = 0;
 }
 
+//Power is fixed within each step, so any pulsing here is not caused by speed control
+void turnTest()
+{
+  if (!imuFound) { Serial.println(F("turn test needs the IMU")); return; }
+  Serial.println(F("TURN TEST, left. Any key stops. Columns: power, turn rate deg/s, right and left counts per 0.1 s"));
+  for (int p = TURN_FIRST_POWER; p <= TURN_LAST_POWER; p += TURN_POWER_STEP)
+  {
+    ST.motor(1, p);
+    ST.motor(2, -p);
+    float total = 0;
+    int samples = 0;
+    for (unsigned long start = millis(); millis() - start < TURN_STEP_MS; )
+    {
+      rightEncoder.write(0);
+      leftEncoder.write(0);
+      for (unsigned long sample = millis(); millis() - sample < TURN_SAMPLE_MS; )
+      {
+        if (Serial.available())
+        {
+          stopMotors();
+          while (Serial.available()) Serial.read();
+          Serial.println(F("  stopped early"));
+          return;
+        }
+      }
+      float rate = bno.getVector(Adafruit_BNO055::VECTOR_GYROSCOPE).z();
+      total += rate;
+      samples++;
+      Serial.print(p);
+      Serial.print('\t');
+      Serial.print(rate, 0);
+      Serial.print('\t');
+      Serial.print(rightEncoder.read());
+      Serial.print('\t');
+      Serial.println(leftEncoder.read());
+    }
+    if (total / samples > TURN_ENOUGH_DPS) break;
+  }
+  stopMotors();
+  Serial.println(F("  turn test done"));
+}
+
 void printIR(int pin)
 {
   int raw = analogRead(pin);
@@ -115,7 +166,7 @@ void setup()
   Serial.println(F("BenchTest. Wheels off the ground."));
   imuFound = bno.begin(bno.OPERATION_MODE_IMUPLUS);
   Serial.println(imuFound ? F("IMU found") : F("PROBLEM: IMU not found. The main firmware will not start without it."));
-  Serial.println(F("1/2 right fwd/back, 3/4 left fwd/back, s sensors, +/- power, anything else stops"));
+  Serial.println(F("1/2 right fwd/back, 3/4 left fwd/back, t turn test on the floor, s sensors, +/- power, anything else stops"));
 }
 
 void loop()
@@ -135,6 +186,12 @@ void loop()
     else if (c == '2') startRun(1, -1);
     else if (c == '3') startRun(2, 1);
     else if (c == '4') startRun(2, -1);
+    else if (c == 't')
+    {
+      delay(20);                              //let the line ending arrive, then ignore it
+      while (Serial.available()) Serial.read();
+      turnTest();
+    }
     else if (c == 's') showSensors = !wasShowing;
     else if (c == '+' || c == '-')
     {
