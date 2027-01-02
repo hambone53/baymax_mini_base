@@ -9,7 +9,6 @@
 ***********************************************************/
 
 //Includes
-#include "MotorControl.h"
 #include "DriveMath.h"
 
 //Define constant motor hardware parameters
@@ -18,9 +17,6 @@
 #define ENCODER_PULSE_PER_METER     30641
 #define WHEEL_BASE_IN_M             0.250
 #define WHEEL_RADIUS_M              0.060
-#define BASE_DRIVE_PGAIN            200.0
-#define BASE_DRIVE_IGAIN            400.0
-#define BASE_DRIVE_DGAIN            0.0
 #define BASE_DRIVE_MAX              80.0
 #define BASE_DRIVE_MIN              -80.0
 #define BASE_DRIVE_TS_MS            40
@@ -71,22 +67,20 @@ void calculateVelAndPos(unsigned long tasktime)
 
   (void) calcPosition(leftEncoderCnts, rightEncoderCnts);
 
-  //Single Kalman Filter Perseistents
-  static KalmanVars leftMotorKVars;
-  static KalmanVars rightMotorKVars;
-
-
+  //Filtered speeds from the last reading
+  static float leftFiltered_RPM = 0;
+  static float rightFiltered_RPM = 0;
 
   //Calc M-method velocities. Note: we have zeroed out encoder reads each time so no need to subtract.
   leftMotor_RPM = (60 * leftEncoderCnts) / (ENCODER_PPR * f32_tasktime);
   rightMotor_RPM = (60 * rightEncoderCnts) / (ENCODER_PPR * f32_tasktime);
 
-  //Get Velocity Estimates through single dimensional kalman filter
-  leftMotorKVars = EstimateVelocity(leftMotorKVars, f32_tasktime, leftMotor_RPM);
-  rightMotorKVars = EstimateVelocity(rightMotorKVars, f32_tasktime, rightMotor_RPM);
+  //Smooth lightly
+  leftFiltered_RPM += VELOCITY_FILTER_GAIN * (leftMotor_RPM - leftFiltered_RPM);
+  rightFiltered_RPM += VELOCITY_FILTER_GAIN * (rightMotor_RPM - rightFiltered_RPM);
 
-  leftMotor_RPM = leftMotorKVars.FilteredVelocity;
-  rightMotor_RPM = rightMotorKVars.FilteredVelocity;
+  leftMotor_RPM = leftFiltered_RPM;
+  rightMotor_RPM = rightFiltered_RPM;
 
   g_rightVelocity_ms = (double)((rightMotor_RPM * ENCODER_PPR) / 60) / ENCODER_PULSE_PER_METER;
   g_leftVelocity_ms = (double)((leftMotor_RPM * ENCODER_PPR) / 60) / ENCODER_PULSE_PER_METER;
@@ -139,12 +133,16 @@ void DriveControl_Step()
 {
 
   static float YawRateIntegral = 0;
+  static float LinearCmd = 0;
+  static float AngularCmd = 0;
 
   //Commanded to stop: no power at all, and forget what the speed loops had built up. Otherwise a wheel nudged
   //by hand, or the tail of the last stop, leaves a small command that never goes away and a wheel can creep.
   if ( IsZeroCmd( g_LinearVelocityChecked ) && IsZeroCmd( g_AngularVelocityChecked ) )
   {
     YawRateIntegral = 0;
+    LinearCmd = 0;
+    AngularCmd = 0;
     g_LeftSidePID.SetMode(MANUAL);
     g_RightSidePID.SetMode(MANUAL);
     g_leftDriveSaberCmd = 0;
@@ -162,13 +160,16 @@ void DriveControl_Step()
   g_LeftSidePID.SetMode(AUTOMATIC);
   g_RightSidePID.SetMode(AUTOMATIC);
 
+  LinearCmd = RampToward( LinearCmd, g_LinearVelocityChecked, MAX_LINEAR_ACCEL * BASE_DRIVE_TS_MS / 1000.0 );
+  AngularCmd = RampToward( AngularCmd, g_AngularVelocityChecked, MAX_ANGULAR_ACCEL * BASE_DRIVE_TS_MS / 1000.0 );
+
   //Trim the commanded turn rate using the gyro
-  float YawRateCmd = YawRateControl( g_LinearVelocityChecked, g_AngularVelocityChecked, g_vTheta_rad_sec,
+  float YawRateCmd = YawRateControl( LinearCmd, AngularCmd, g_vTheta_rad_sec,
                                      BASE_DRIVE_TS_MS / 1000.0, YawRateIntegral );
 
   //Compute new setpoints
-  g_rightDriveVelocityCmd_ms = (g_LinearVelocityChecked + YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
-  g_leftDriveVelocityCmd_ms = (g_LinearVelocityChecked - YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
+  g_rightDriveVelocityCmd_ms = (LinearCmd + YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
+  g_leftDriveVelocityCmd_ms = (LinearCmd - YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
 
   //Compute feedforward command
   g_RightDriveFeedFwdCmd = FeedForwardCmd( g_rightDriveVelocityCmd_ms );

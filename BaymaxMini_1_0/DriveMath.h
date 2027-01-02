@@ -11,11 +11,24 @@
 
 //Motor command limits, in SabertoothSimplified units (-127 to 127)
 #define FEED_FWD_PERCENT            0.8
-#define SABER_CMD_DEAD_ZONE         8
+#define SABER_CMD_DEAD_ZONE         14
 #define MAX_SABER_CMD               120
 
 //Below this wheel speed the dead zone offset is scaled down, so it doesn't jump as a wheel changes direction
 #define DEAD_ZONE_BLEND_MS          0.05
+
+//Wheel speed loops
+#define BASE_DRIVE_PGAIN            120.0
+#define BASE_DRIVE_IGAIN            500.0
+#define BASE_DRIVE_DGAIN            0.0
+
+//How fast the commanded speed may change, so the robot pulls away smoothly. Stopping is not limited.
+#define MAX_LINEAR_ACCEL            0.6     //m/s per second
+#define MAX_ANGULAR_ACCEL           3.0     //rad/s per second
+
+//Share of each new encoder reading used in the speed estimate. An encoder gives about 180 counts per reading at
+//0.3 m/s, so it needs little smoothing, and more smoothing delays the speed loops until they overshoot.
+#define VELOCITY_FILTER_GAIN        0.5
 
 //Turn rate loop. Set both gains to 0 to turn it off. The trim limit bounds what a bad gyro can do.
 #define YAW_RATE_PGAIN              0.5
@@ -29,6 +42,12 @@ inline float ClampFloat( float Value, float Limit )
   if (Value > Limit) return Limit;
   if (Value < -Limit) return -Limit;
   return Value;
+}
+
+//Move from Current toward Target by at most MaxStep
+inline float RampToward( float Current, float Target, float MaxStep )
+{
+  return Current + ClampFloat(Target - Current, MaxStep);
 }
 
 inline bool IsZeroCmd( float Cmd )

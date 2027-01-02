@@ -25,7 +25,7 @@ struct Robot
   PID right, left;
 
   Robot() : vR(0), vL(0), outR(0), outL(0), setR(0), setL(0), integral(0), yaw(0),
-            right(&vR, &outR, &setR, 200, 400, 0, DIRECT), left(&vL, &outL, &setL, 200, 400, 0, DIRECT)
+            right(&vR, &outR, &setR, BASE_DRIVE_PGAIN, BASE_DRIVE_IGAIN, 0, DIRECT), left(&vL, &outL, &setL, BASE_DRIVE_PGAIN, BASE_DRIVE_IGAIN, 0, DIRECT)
   {
     PID *pids[] = { &right, &left };
     for (PID *pid : pids) { pid->SetOutputLimits(-80, 80); pid->SetSampleTime(40); pid->SetMode(AUTOMATIC); }
@@ -73,11 +73,15 @@ int main()
   CHECK(CombineSaberCmd(-80, -56) == -120);
   CHECK(CombineSaberCmd(10, -30) == -20);
 
+  CHECK(fabs(RampToward(0, 0.3, 0.024) - 0.024) < 1e-6);
+  CHECK(fabs(RampToward(0.1, -0.3, 0.024) - 0.076) < 1e-6);
+  CHECK(fabs(RampToward(0.29, 0.3, 0.024) - 0.3) < 1e-6);
+
   //Feedforward keeps the sign of the command and has no jump at zero
   CHECK(FeedForwardCmd(0) == 0);
   CHECK(fabs(FeedForwardCmd(0.001)) < 1);
-  CHECK(fabs(FeedForwardCmd(0.2) - 24) < 0.01);
-  CHECK(fabs(FeedForwardCmd(-0.2) + 24) < 0.01);
+  CHECK(fabs(FeedForwardCmd(0.2) - 16 - SABER_CMD_DEAD_ZONE) < 0.01);
+  CHECK(fabs(FeedForwardCmd(-0.2) + 16 + SABER_CMD_DEAD_ZONE) < 0.01);
 
   //A stop command gives exactly zero and clears the integral, even if the robot is being turned by hand
   float integral = 0.5;
