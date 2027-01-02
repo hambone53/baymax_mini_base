@@ -90,6 +90,7 @@ double g_rightDriveVelocityCmd_ms = 0;
 double g_leftDriveVelocityCmd_ms = 0;
 double g_LinearVelocity = 0.0;
 double g_AngularVelocity = 0.0;
+unsigned long g_LastCmdVelMs = 0;
 double g_RightDriveFeedFwdCmd = 0.0;
 double g_LeftDriveFeedFwdCmd = 0.0;
 double g_LinearVelocityChecked = 0.0;
@@ -109,6 +110,7 @@ void cmd_vel_Callback(const geometry_msgs::Twist& cmd_msg)
 {
   g_LinearVelocity = cmd_msg.linear.x;
   g_AngularVelocity = cmd_msg.angular.z;
+  g_LastCmdVelMs = millis();
 }
 
 ros::Subscriber<geometry_msgs::Twist> vel_cmd_sub("cmd_vel", cmd_vel_Callback);
@@ -141,7 +143,8 @@ Task tEncoderReadTask(20, TASK_FOREVER, &EncoderRead_Task, &ts, true);
 Task tDebugTask(300, TASK_FOREVER, &Debug_Task, &ts, true);
 Task tIRSensorTask(40, TASK_FOREVER, &ReadIRSensor_Task, &ts, true);
 Task tBaseStateMachine(100, TASK_FOREVER, &BaseState_Task, &ts, true);
-Task tRosInterface50ms(50, TASK_FOREVER, &ROS_Interface_50ms_Task, &ts, true);
+//Read often: a cmd_vel message is 56 bytes and the serial buffer holds 63, so at 50 ms two could overlap and be lost
+Task tRosInterfaceRead(5, TASK_FOREVER, &ROS_Interface_Read_Task, &ts, true);
 Task tRosInterface100ms(100, TASK_FOREVER, &ROS_Interface_100ms_Task, &ts, true);
 Task tRosInterface250ms(250, TASK_FOREVER, &ROS_Interface_250ms_Task, &ts, true);
 
@@ -181,7 +184,7 @@ void Debug_Task()
 * Desc ROS Serial Task
 *
 **********************************************************************************************/
-void ROS_Interface_50ms_Task()
+void ROS_Interface_Read_Task()
 {
   spinROSNode();
 }
@@ -282,6 +285,10 @@ void setup() {
 
   //Serial.begin(19200);
   SabertoothTXPinSerial.begin(19200); // This is the baud rate you chose with the DIP switches.
+
+  //The Sabertooth may still be running its last command if only the Mega was reset
+  ST.motor(1, 0);
+  ST.motor(2, 0);
 
   //Startup ROS interface
   setupROSInterface();

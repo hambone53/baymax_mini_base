@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "DriveMath.h"
 
 /*********************************************************************************************
 *
@@ -14,6 +15,7 @@
 #define DANGER_STOP_TIMEROUT_MS  500
 #define CLEAR_DANGER_TIMEOUT_MS  10000
 #define DANGER_CLEAR_DIST_M      0.25
+#define DANGER_MAX_DIST_M        0.75
 #define REVERSE_DANGER_SPEED_MS  -0.3
 #define FORWARD_DANGER_SPEED_MS  0.3
 #define MAX_IR_RANGE_CM          100
@@ -134,6 +136,14 @@ void base_step(unsigned long tasktime)
    static boolean IR_EdgeSensorsOk = false;
    static unsigned long BaseStateTimer = 0;
    static float xPosStartAvoidRoutine = 0.0;
+   static float yPosStartAvoidRoutine = 0.0;
+
+   //Stop if the command source goes quiet. Edge avoidance sets its own speeds below, so it still runs.
+   if ( CmdVelTimedOut( millis(), g_LastCmdVelMs ) )
+   {
+      g_LinearVelocity = 0.0;
+      g_AngularVelocity = 0.0;
+   }
 
    switch (state)
    {
@@ -183,11 +193,20 @@ void base_step(unsigned long tasktime)
 
          if ( BaseStateTimer >= DANGER_STOP_TIMEROUT_MS )
          {
-            if ( g_FrontEdgeDetect )
+            //Both ends see no floor, so there is no safe way to go. The robot has probably been picked up.
+            if ( g_FrontEdgeDetect && g_RearEdgeDetect )
+            {
+               IR_EdgeSensorsOk = false;
+               state = POST_STATE;
+               BaseStateTimer = 0;
+               break;
+            }
+            else if ( g_FrontEdgeDetect )
             {
                state = AVOID_EDGE_BACK_UP;
                BaseStateTimer = 0;
                xPosStartAvoidRoutine = g_xPos_m;
+               yPosStartAvoidRoutine = g_yPos_m;
                break;
             }
             else if( g_RearEdgeDetect )
@@ -195,6 +214,7 @@ void base_step(unsigned long tasktime)
                state = AVOID_EDGE_MOVE_FORWARD;
                BaseStateTimer = 0;
                xPosStartAvoidRoutine = g_xPos_m;
+               yPosStartAvoidRoutine = g_yPos_m;
                break;
             }
             else
@@ -210,23 +230,27 @@ void base_step(unsigned long tasktime)
 
       //This state is once we have detected danger we need to back away for so many meters.
       case AVOID_EDGE_BACK_UP:
+      {
 
          //Start commanding velocity in reverse
          g_LinearVelocityChecked = REVERSE_DANGER_SPEED_MS;
          g_AngularVelocityChecked = 0.0;
 
-         if( abs(g_xPos_m - xPosStartAvoidRoutine) >= DANGER_CLEAR_DIST_M )
+         float DistanceMoved = DistanceM(g_xPos_m - xPosStartAvoidRoutine, g_yPos_m - yPosStartAvoidRoutine);
+
+         //Keep going in one smooth move until this end sees the floor again
+         if( DistanceMoved >= DANGER_CLEAR_DIST_M && !g_FrontEdgeDetect )
          {
             g_LinearVelocityChecked = 0.0;
-            g_AngularVelocityChecked = 0.0;
             BaseStateTimer = 0;
             state = POST_STATE;
          }
-         else if( BaseStateTimer >= CLEAR_DANGER_TIMEOUT_MS )
+         //Give up and stay stopped until both sensors see the floor
+         else if( g_RearEdgeDetect || DistanceMoved >= DANGER_MAX_DIST_M || BaseStateTimer >= CLEAR_DANGER_TIMEOUT_MS )
          {
             g_LinearVelocityChecked = 0.0;
-            g_AngularVelocityChecked = 0.0;
             BaseStateTimer = 0;
+            IR_EdgeSensorsOk = false;
             state = POST_STATE;
          }
          else
@@ -235,26 +259,31 @@ void base_step(unsigned long tasktime)
          }
 
          break;
+      }
 
       //This state is once we have dtected danger and we need to move forward from it.
       case AVOID_EDGE_MOVE_FORWARD:
+      {
 
          //Starte commanding velocity forward
          g_LinearVelocityChecked = FORWARD_DANGER_SPEED_MS;
          g_AngularVelocityChecked = 0.0;
 
-         if( abs(g_xPos_m - xPosStartAvoidRoutine) >= DANGER_CLEAR_DIST_M )
+         float DistanceMoved = DistanceM(g_xPos_m - xPosStartAvoidRoutine, g_yPos_m - yPosStartAvoidRoutine);
+
+         //Keep going in one smooth move until this end sees the floor again
+         if( DistanceMoved >= DANGER_CLEAR_DIST_M && !g_RearEdgeDetect )
          {
             g_LinearVelocityChecked = 0.0;
-            g_AngularVelocityChecked = 0.0;
             BaseStateTimer = 0;
             state = POST_STATE;
          }
-         else if( BaseStateTimer >= CLEAR_DANGER_TIMEOUT_MS )
+         //Give up and stay stopped until both sensors see the floor
+         else if( g_FrontEdgeDetect || DistanceMoved >= DANGER_MAX_DIST_M || BaseStateTimer >= CLEAR_DANGER_TIMEOUT_MS )
          {
             g_LinearVelocityChecked = 0.0;
-            g_AngularVelocityChecked = 0.0;
             BaseStateTimer = 0;
+            IR_EdgeSensorsOk = false;
             state = POST_STATE;
          }
          else
@@ -263,6 +292,7 @@ void base_step(unsigned long tasktime)
          }
 
          break;
+      }
 
       default:
          break;

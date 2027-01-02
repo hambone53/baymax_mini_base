@@ -9,7 +9,7 @@
 ***********************************************************/
 
 //Includes
-#include "MotorControl.h"
+#include "DriveMath.h"
 
 //Define constant motor hardware parameters
 #define ENCODER_PPR                 400
@@ -17,16 +17,9 @@
 #define ENCODER_PULSE_PER_METER     30641
 #define WHEEL_BASE_IN_M             0.250
 #define WHEEL_RADIUS_M              0.060
-#define BASE_DRIVE_PGAIN            200.0
-#define BASE_DRIVE_IGAIN            400.0
-#define BASE_DRIVE_DGAIN            0.0
 #define BASE_DRIVE_MAX              80.0
 #define BASE_DRIVE_MIN              -80.0
 #define BASE_DRIVE_TS_MS            40
-#define FEED_FWD_PERCENT            0.8
-#define SABER_CMD_DEAD_ZONE         8
-#define MAX_SABER_CMD               120
-#define MIN_LINEAR_VEL_MS           0.2
 
 /***********************************************************************************************
 *
@@ -61,28 +54,33 @@ void readEncoderTest()
 void calculateVelAndPos(unsigned long tasktime)
 {
 
+  //Use the measured time, because a late task has collected more counts than its nominal interval suggests.
+  //The scheduler runs missed tasks back to back, so skip those and let the counts build up for the next one.
+  static unsigned long LastUs = 0;
+  unsigned long NowUs = micros();
+  float f32_tasktime = (NowUs - LastUs) / 1000000.0;
+  if (f32_tasktime < tasktime / 2000.0) return;
+  LastUs = NowUs;
+
   float leftEncoderCnts = (float)leftFrontWheelEncoder.read();
   float rightEncoderCnts = (float)rightFrontWheelEncoder.read();
-  float f32_tasktime = (float)tasktime / 1000;
 
   (void) calcPosition(leftEncoderCnts, rightEncoderCnts);
 
-  //Single Kalman Filter Perseistents
-  static KalmanVars leftMotorKVars;
-  static KalmanVars rightMotorKVars;
-
-
+  //Filtered speeds from the last reading
+  static float leftFiltered_RPM = 0;
+  static float rightFiltered_RPM = 0;
 
   //Calc M-method velocities. Note: we have zeroed out encoder reads each time so no need to subtract.
   leftMotor_RPM = (60 * leftEncoderCnts) / (ENCODER_PPR * f32_tasktime);
   rightMotor_RPM = (60 * rightEncoderCnts) / (ENCODER_PPR * f32_tasktime);
 
-  //Get Velocity Estimates through single dimensional kalman filter
-  leftMotorKVars = EstimateVelocity(leftMotorKVars, f32_tasktime, leftMotor_RPM);
-  rightMotorKVars = EstimateVelocity(rightMotorKVars, f32_tasktime, rightMotor_RPM);
+  //Smooth lightly
+  leftFiltered_RPM += VELOCITY_FILTER_GAIN * (leftMotor_RPM - leftFiltered_RPM);
+  rightFiltered_RPM += VELOCITY_FILTER_GAIN * (rightMotor_RPM - rightFiltered_RPM);
 
-  leftMotor_RPM = leftMotorKVars.FilteredVelocity;
-  rightMotor_RPM = rightMotorKVars.FilteredVelocity;
+  leftMotor_RPM = leftFiltered_RPM;
+  rightMotor_RPM = rightFiltered_RPM;
 
   g_rightVelocity_ms = (double)((rightMotor_RPM * ENCODER_PPR) / 60) / ENCODER_PULSE_PER_METER;
   g_leftVelocity_ms = (double)((leftMotor_RPM * ENCODER_PPR) / 60) / ENCODER_PULSE_PER_METER;
@@ -134,111 +132,57 @@ void updateXYVelocityEstimate()
 void DriveControl_Step()
 {
 
-  int8_t RightMotorCmd = 0;
-  int8_t LeftMotorCmd = 0;
+  static float YawRateIntegral = 0;
+  static float LinearCmd = 0;
+  static float AngularCmd = 0;
 
+  //IMU lost, or commanded to stop: no power at all, and forget what the speed loops had built up. Otherwise a wheel nudged
+  //by hand, or the tail of the last stop, leaves a small command that never goes away and a wheel can creep.
+  if ( g_ImuFailed || ( IsZeroCmd( g_LinearVelocityChecked ) && IsZeroCmd( g_AngularVelocityChecked ) ) )
+  {
+    YawRateIntegral = 0;
+    LinearCmd = 0;
+    AngularCmd = 0;
+    g_LeftSidePID.SetMode(MANUAL);
+    g_RightSidePID.SetMode(MANUAL);
+    g_leftDriveSaberCmd = 0;
+    g_rightDriveSaberCmd = 0;
+    g_leftDriveVelocityCmd_ms = 0;
+    g_rightDriveVelocityCmd_ms = 0;
+    g_LeftDriveFeedFwdCmd = 0;
+    g_RightDriveFeedFwdCmd = 0;
+    ST.motor(1, 0);
+    ST.motor(2, 0);
+    return;
+  }
+
+  //Switching back from manual starts the speed loops from zero
   g_LeftSidePID.SetMode(AUTOMATIC);
   g_RightSidePID.SetMode(AUTOMATIC);
 
-  //Compute new setpoints
-  g_rightDriveVelocityCmd_ms = (g_LinearVelocityChecked + g_AngularVelocityChecked * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
-  g_leftDriveVelocityCmd_ms = (g_LinearVelocityChecked - g_AngularVelocityChecked * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
+  LinearCmd = RampToward( LinearCmd, g_LinearVelocityChecked, MAX_LINEAR_ACCEL * BASE_DRIVE_TS_MS / 1000.0 );
+  AngularCmd = RampToward( AngularCmd, g_AngularVelocityChecked, MAX_ANGULAR_ACCEL * BASE_DRIVE_TS_MS / 1000.0 );
 
-  //Apply Deadzone check on velocity to make sure we move if commanded
-  g_rightDriveVelocityCmd_ms = DeadZoneVelocity(g_rightDriveVelocityCmd_ms);
-  g_leftDriveVelocityCmd_ms = DeadZoneVelocity(g_leftDriveVelocityCmd_ms);
+  //Trim the commanded turn rate using the gyro
+  float YawRateCmd = YawRateControl( LinearCmd, AngularCmd, g_vTheta_rad_sec,
+                                     BASE_DRIVE_TS_MS / 1000.0, YawRateIntegral );
+
+  //Compute new setpoints
+  g_rightDriveVelocityCmd_ms = (LinearCmd + YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
+  g_leftDriveVelocityCmd_ms = (LinearCmd - YawRateCmd * WHEEL_BASE_IN_M / 2.0); // WHEEL_RADIUS_M;
 
   //Compute feedforward command
-  g_RightDriveFeedFwdCmd = FEED_FWD_PERCENT * (g_rightDriveVelocityCmd_ms * 100);
-  g_LeftDriveFeedFwdCmd = FEED_FWD_PERCENT * (g_leftDriveVelocityCmd_ms * 100);
+  g_RightDriveFeedFwdCmd = FeedForwardCmd( g_rightDriveVelocityCmd_ms );
+  g_LeftDriveFeedFwdCmd = FeedForwardCmd( g_leftDriveVelocityCmd_ms );
 
   g_LeftSidePID.Compute();
   g_RightSidePID.Compute();
 
-  //Handle the fact that the drives won't really move unless we have some deadzone we take care of.
-  RightMotorCmd = g_rightDriveSaberCmd + g_RightDriveFeedFwdCmd;
-  LeftMotorCmd = g_leftDriveSaberCmd + g_LeftDriveFeedFwdCmd;
-
-  //Limit Commands to saber controller
-  LeftMotorCmd = LimitSaberCmd( LeftMotorCmd );
-  RightMotorCmd = LimitSaberCmd( RightMotorCmd );
+  int8_t RightMotorCmd = CombineSaberCmd( g_rightDriveSaberCmd, g_RightDriveFeedFwdCmd );
+  int8_t LeftMotorCmd = CombineSaberCmd( g_leftDriveSaberCmd, g_LeftDriveFeedFwdCmd );
 
   //Output Final Commands to Saber motor controller
   ST.motor(1, RightMotorCmd);
   ST.motor(2, LeftMotorCmd);
-
-}
-
-/*********************************************************************************************
-*
-* LimitSaberCmd
-*
-* Desc: This func will saturate saber motor controller commands such that they don't cause it
-*       to go open loop.
-*
-**********************************************************************************************/
-int8_t LimitSaberCmd( int8_t Cmd )
-{
-
-  if (Cmd < -MAX_SABER_CMD)
-  {
-    Cmd = -MAX_SABER_CMD;
-  }
-  else if (Cmd > MAX_SABER_CMD)
-  {
-    Cmd = MAX_SABER_CMD;
-  }
-
-  return Cmd;
-
-}
-
-/*********************************************************************************************
-*
-* DeadZoneVelocity
-*
-* Desc: This func will apply a deadzone where commands that are non-zero but less than the min
-*        are set to the minimum speed the system is capable of.
-*
-**********************************************************************************************/
-double DeadZoneVelocity( double Cmd )
-{
-   double DeadZoneCheckedCmd = 0.0;
-
-   //1. Check Not Zero
-   if ((Cmd < -0.0001) || (Cmd > 0.0001))
-   {
-      //Negative Command
-      if ( Cmd < -0.0001 )
-      {
-         if ( Cmd > -MIN_LINEAR_VEL_MS )
-         {
-            DeadZoneCheckedCmd = -MIN_LINEAR_VEL_MS;
-         }
-         else
-         {
-            DeadZoneCheckedCmd = Cmd;
-         }
-      }
-      //Positive Cmd
-      else
-      {
-         if (Cmd < MIN_LINEAR_VEL_MS )
-         {
-            DeadZoneCheckedCmd = MIN_LINEAR_VEL_MS;
-         }
-         else
-         {
-            DeadZoneCheckedCmd = Cmd;
-         }
-      }
-   }
-   else
-   {
-      DeadZoneCheckedCmd = 0.0;
-   }
-
-
-  return DeadZoneCheckedCmd;
 
 }
