@@ -136,9 +136,9 @@ void DriveControl_Step()
   static float LinearCmd = 0;
   static float AngularCmd = 0;
 
-  //Commanded to stop: no power at all, and forget what the speed loops had built up. Otherwise a wheel nudged
+  //IMU lost, or commanded to stop: no power at all, and forget what the speed loops had built up. Otherwise a wheel nudged
   //by hand, or the tail of the last stop, leaves a small command that never goes away and a wheel can creep.
-  if ( IsZeroCmd( g_LinearVelocityChecked ) && IsZeroCmd( g_AngularVelocityChecked ) )
+  if ( g_ImuFailed || ( IsZeroCmd( g_LinearVelocityChecked ) && IsZeroCmd( g_AngularVelocityChecked ) ) )
   {
     YawRateIntegral = 0;
     LinearCmd = 0;

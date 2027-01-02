@@ -113,6 +113,13 @@ void turnTest()
         }
       }
       float rate = bno.getVector(Adafruit_BNO055::VECTOR_GYROSCOPE).z();
+      if (Wire.getWireTimeoutFlag())
+      {
+        stopMotors();
+        Wire.clearWireTimeoutFlag();
+        Serial.println(F("  PROBLEM: the IMU stopped answering, so the motors were stopped"));
+        return;
+      }
       total += rate;
       samples++;
       Serial.print(p);
@@ -165,6 +172,7 @@ void setup()
   Serial.begin(115200);
   Serial.println(F("BenchTest. Wheels off the ground."));
   imuFound = bno.begin(bno.OPERATION_MODE_IMUPLUS);
+  Wire.setWireTimeout(10000, true);           //noise on the IMU wires must not hang the Mega with a motor running
   Serial.println(imuFound ? F("IMU found") : F("PROBLEM: IMU not found. The main firmware will not start without it."));
   Serial.println(F("1/2 right fwd/back, 3/4 left fwd/back, t turn test on the floor, s sensors, +/- power, anything else stops"));
 }

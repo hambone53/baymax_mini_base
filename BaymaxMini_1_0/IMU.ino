@@ -12,6 +12,12 @@
 //#define TWOPI  2*PI
 
 
+//Without a limit, electrical noise on the IMU wires can hang the Mega while the motors keep running
+#define IMU_TIMEOUT_US      10000
+#define IMU_MAX_FAILURES    5         //failed reads in a row, 20 ms apart, before the motors are stopped
+
+boolean g_ImuFailed = false;
+
 void setupIMU() {
 
   Adafruit_BNO055::bno055_units_type_t unitSelect;
@@ -26,6 +32,8 @@ void setupIMU() {
     //Serial.print("Ooops, no BNO055 detected ... Check your wiring or I2C ADDR!");
     while(1);
   }
+
+  Wire.setWireTimeout(IMU_TIMEOUT_US, true);
 
   //wait for gyro to calibrate
   bno.getCalibration(&system, &gyro, &accel, &mag);
@@ -59,6 +67,18 @@ void IMURead() {
 
   imu::Vector<3> euler = bno.getVector(Adafruit_BNO055::VECTOR_EULER);
   imu::Vector<3> gyro = bno.getVector(Adafruit_BNO055::VECTOR_GYROSCOPE);
+
+  // Keep the last heading and turn rate if the IMU didn't answer
+  static uint8_t Failures = 0;
+  if (Wire.getWireTimeoutFlag())
+  {
+    Wire.clearWireTimeoutFlag();
+    if (Failures < IMU_MAX_FAILURES) Failures++;
+    g_ImuFailed = (Failures >= IMU_MAX_FAILURES);
+    return;
+  }
+  Failures = 0;
+  g_ImuFailed = false;
 
   // Invert the theta from the IMU to follow the right hand rule of the robot where left is positive turn
   // this could also be done by configuring the IMU to switch the sign of z.
